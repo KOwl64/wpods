@@ -30,9 +30,10 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
     private const int BufferCount = 4;
     private const int BufferFrames = SampleRate / 25; // 40 ms
     private const double VolumeExponent = 1.5;
-    private const double VolumeHeadroom = 2.0;
-    /// <summary>Gain while another app plays audio and Duck is on (-12 dB).</summary>
-    private const float DuckGain = 0.25f;
+    // 100% plays the sound at its nominal -16 LUFS, so it never drowns out media; 25% is 18 dB quieter.
+    private const double VolumeHeadroom = 1.0;
+    /// <summary>Gain while another app plays audio and Duck is on (-18 dB).</summary>
+    private const float DuckGain = 0.125f;
     private const float ActivityPeak = 0.01f;
     private const int DuckPollMs = 250;
     // Other audio must be quiet this long before the sound comes back up, so gaps between tracks do not pump.
