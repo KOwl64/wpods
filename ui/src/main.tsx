@@ -57,7 +57,7 @@ const ROUTES: Record<PageName, Route> = {
   background: {
     create: createBackground,
     title: 'background.title',
-    parent: 'windows',
+    parent: 'home',
   },
   hotkeys: { create: createHotkeys, title: 'hotkeys.title', parent: 'windows' },
   legal: { create: createLegal, title: 'legal.title', parent: 'home' },

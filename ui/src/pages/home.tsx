@@ -287,7 +287,6 @@ export const createHome = (ctx: Ctx): Page => {
     },
   });
 
-  let featGroup!: HTMLElement;
   let featTitle!: HTMLHeadingElement;
   let featList!: HTMLDivElement;
   const features: Feature[] = [];
@@ -370,6 +369,24 @@ export const createHome = (ctx: Ctx): Page => {
         ref={hearingSpin}
       >
         <Spinner class="wp-spinner--sm" />
+      </span>
+    </button>
+  ) as HTMLButtonElement;
+
+  const toBackground = (
+    <button
+      type="button"
+      class="wp-row wp-row--nav"
+      onclick={() => {
+        ctx.go('background');
+      }}
+    >
+      <span class="wp-row__text">
+        <span class="wp-row__title" l:text="background.title" />
+        <span class="wp-row__desc" l:text="background.desc" />
+      </span>
+      <span class="wp-row__end">
+        <Icon name="chevron-right" />
       </span>
     </button>
   ) as HTMLButtonElement;
@@ -550,7 +567,7 @@ export const createHome = (ctx: Ctx): Page => {
         </div>
       </section>
 
-      <section class="wp-group" ref={featGroup}>
+      <section class="wp-group">
         <h2 class="wp-group__title" ref={featTitle}>
           <span l:text="features.title" />
         </h2>
@@ -586,7 +603,7 @@ export const createHome = (ctx: Ctx): Page => {
   for (const f of features) {
     featList.append(f.row);
   }
-  featList.append(toHearing);
+  featList.append(toHearing, toBackground);
 
   const featBusy = createBusy(featList, []);
   featTitle.append(featBusy.spin);
@@ -787,7 +804,6 @@ export const createHome = (ctx: Ctx): Page => {
     const checking = !!st && st.checking;
     const notReady = !!st && !st.ready;
     const single = caps.has('singleBattery');
-    let any = false;
     for (const f of features) {
       const def = f.def;
       const has = caps.has(def.key);
@@ -795,7 +811,6 @@ export const createHome = (ctx: Ctx): Page => {
       if (!has) {
         continue;
       }
-      any = true;
       const value =
         def.key === 'heartRate'
           ? !!st && HR_ON.has(st.heartRate)
@@ -808,13 +823,11 @@ export const createHome = (ctx: Ctx): Page => {
     const hearing = caps.has('hearingAid') || caps.has('mediaAssist');
     setHidden(toHearing, !hearing);
     if (hearing) {
-      any = true;
       setText(hearingDesc, t(hearingSummary(pods)));
       setHidden(hearingArrow, checking);
       setHidden(hearingSpin, !checking);
     }
     featBusy.set(checking, false);
-    setHidden(featGroup, !any);
 
     const hrOn = !!st && HR_ON.has(st.heartRate) && caps.has('heartRate');
     const bpm = st?.heartRateBpm ?? null;
@@ -869,6 +882,8 @@ export const createHome = (ctx: Ctx): Page => {
           return toControls;
         case 'hearing':
           return toHearing;
+        case 'background':
+          return toBackground;
         case 'windows':
           return toWindows;
         case 'pair':
