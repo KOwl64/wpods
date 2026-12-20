@@ -213,15 +213,20 @@ internal sealed class RainNoise : BackgroundNoise
 }
 
 /// <summary>
-/// Surf: a deep leaky-integrator rumble, a high-band foam layer and a swell near 0.045 Hz (one wave about every
-/// 22 s); the per-channel phase offset gives the stereo width.
+/// Surf: a low roar (noise through two one-pole low-passes near 300 Hz), a high-band foam layer and a swell near
+/// 0.045 Hz (one wave about every 22 s); the per-channel phase offset gives the stereo width. The roar sits in the
+/// audible bass on purpose: an infrasonic rumble adds level the ear cannot hear, which made Ocean sound far quieter
+/// than the other sounds at the same volume.
 /// </summary>
 internal sealed class OceanNoise(int sampleRate) : BackgroundNoise(sampleRate)
 {
-    // Compensates for the deep swell trough so the average still lands near -18 dBFS.
-    private const double OutputGain = 0.53;
+    // Matches the perceived loudness (K-weighted, BS.1770) of Pink, Brown and Rain, about -16 LUFS.
+    private const double OutputGain = 1.07;
+    private const double RoarHz = 300;
     private readonly Random _random = new();
-    private readonly double[] _rumble = new double[2];
+    private readonly double _roarCoefficient = 1 - Math.Exp(-2 * Math.PI * RoarHz / Math.Max(8000, sampleRate));
+    private readonly double[] _roar1 = new double[2];
+    private readonly double[] _roar2 = new double[2];
     private readonly double[] _foamBand = new double[2];
 
     protected override float Next(int channel, long frame)
@@ -232,10 +237,11 @@ internal sealed class OceanNoise(int sampleRate) : BackgroundNoise(sampleRate)
         double swell = (Math.Sin((2.0 * Math.PI * 0.045 * t) + (channel * 0.9)) + 1.0) * 0.5;
         double surfShape = Math.Pow(swell, 2.5);
 
-        _rumble[channel] = (0.9995 * _rumble[channel]) + (0.012 * white);
+        _roar1[channel] += _roarCoefficient * (white - _roar1[channel]);
+        _roar2[channel] += _roarCoefficient * (_roar1[channel] - _roar2[channel]);
         _foamBand[channel] += 0.45 * (white - _foamBand[channel]);
         double foam = (white - _foamBand[channel]) * surfShape * 0.35;
         double envelope = 0.15 + (0.85 * swell);
-        return (float)(((_rumble[channel] * 1.1) + foam) * envelope * OutputGain);
+        return (float)(((_roar2[channel] * 2.2) + foam) * envelope * OutputGain);
     }
 }

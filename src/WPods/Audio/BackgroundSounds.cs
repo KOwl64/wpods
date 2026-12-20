@@ -316,7 +316,8 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
                     short* pcm = headers[i].Data;
                     for (int n = 0; n < samples; n++)
                     {
-                        pcm[n] = (short)(Math.Clamp(scratch[n], -1f, 1f) * short.MaxValue);
+                        // Loud crests at high volume bend softly instead of hard-clipping.
+                        pcm[n] = SoftLimiter.ToPcm16(scratch[n]);
                     }
                     headers[i].Flags &= ~HeaderDone;
                     result = waveOutWrite(wave, &headers[i], (uint)sizeof(WaveHeader));
