@@ -65,11 +65,12 @@ internal static class Program
         var keepAlive = new LowLatencyKeepAlive(connections);
         var ducker = new ConversationDucker(connections, mic);
         var mixer = new Mixer(connections, mic);
+        var background = new BackgroundSounds(connections);
         _ = new EarPause(connections);
         var nearby = new NearbyService(connections);
         // Opening the case releases a pair the user disconnected while Windows still has its link up.
         nearby.CaseOpened += connections.OnCaseOpened;
-        var app = new TrayApp(settings, connections, nearby, mic, keepAlive, ducker, mixer, locales, startHidden: startup);
+        var app = new TrayApp(settings, connections, nearby, mic, keepAlive, ducker, mixer, background, locales, startHidden: startup);
         using var defaultOutput = new DefaultOutputWatcher(connections);
         connections.Start();
         nearby.Start();

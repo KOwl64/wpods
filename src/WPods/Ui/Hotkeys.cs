@@ -28,7 +28,7 @@ internal sealed class Hotkeys
     [
         "noise.cycle", "noise.off", "noise.transparency", "noise.adaptive", "noise.noiseCancellation",
         "mic.cycle", "mic.standard", "mic.voiceIsolation", "mic.wideSpectrum",
-        "mixer.on", "mixer.off", "lowLatency.on", "lowLatency.off", "lowLatencyMic.on", "lowLatencyMic.off",
+        "mixer.on", "mixer.off", "background.on", "background.off", "lowLatency.on", "lowLatency.off", "lowLatencyMic.on", "lowLatencyMic.off",
         "handsFree.on", "handsFree.off", "conversation.on", "conversation.off", "hearingAid.on", "hearingAid.off",
         "mediaAssist.on", "mediaAssist.off", "connection.on", "connection.off",
         "window.toggle",

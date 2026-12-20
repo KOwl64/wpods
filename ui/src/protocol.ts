@@ -199,6 +199,19 @@ export type Mixer = {
   hideDisabled: boolean;
 };
 
+export type BackgroundSound = 'white' | 'pink' | 'brown' | 'rain' | 'ocean';
+// waiting: on, but nothing plays until a pair is attached. failed: Windows refused the default output.
+export type BackgroundStatus = 'off' | 'waiting' | 'playing' | 'failed';
+export type Background = {
+  enabled: boolean;
+  sound: BackgroundSound;
+  // 0..100.
+  volume: number;
+  // Dips while another app plays audio.
+  duck: boolean;
+  status: BackgroundStatus;
+};
+
 export type HotkeyAction =
   | 'noise.cycle'
   | 'noise.off'
@@ -211,6 +224,8 @@ export type HotkeyAction =
   | 'mic.wideSpectrum'
   | 'mixer.on'
   | 'mixer.off'
+  | 'background.on'
+  | 'background.off'
   | 'lowLatency.on'
   | 'lowLatency.off'
   | 'lowLatencyMic.on'
@@ -270,6 +285,7 @@ type MainInit = { type: 'init' } & Labels &
     micCatalog: MicCatalog;
     micConfig: MicConfig;
     mixer: Mixer;
+    background: Background;
     hotkeys: Hotkeys;
   };
 
@@ -295,6 +311,7 @@ export type HostToMain =
   | { type: 'micConfig'; config: MicConfig }
   | { type: 'micStage'; slot: MicSlot; id: string | null; state: StageLoad }
   | { type: 'mixer'; mixer: Mixer }
+  | { type: 'background'; background: Background }
   | { type: 'hotkeys'; hotkeys: Hotkeys }
   | { type: 'update'; update: UpdateInfo }
   | { type: 'adapter'; unsupported: boolean }
@@ -321,6 +338,8 @@ export type MainToHost =
         | 'setCasePopup'
         | 'setAutoUpdate'
         | 'setMixerEnabled'
+        | 'setBackgroundEnabled'
+        | 'setBackgroundDuck'
         | 'setHotkeySounds'
         // true while a hotkey is being recorded: the host lets go of every hotkey meanwhile.
         | 'recordHotkey';
@@ -350,6 +369,9 @@ export type MainToHost =
   | { type: 'setMixerSource'; id: string; value: boolean }
   // preview: live while dragging, not saved; set: on release, saved.
   | { type: 'previewMixerVolume' | 'setMixerVolume'; id: string; value: number }
+  | { type: 'setBackgroundSound'; name: BackgroundSound }
+  // preview: live while dragging, not saved; set: on release, saved.
+  | { type: 'previewBackgroundVolume' | 'setBackgroundVolume'; value: number }
   // value = show.
   | {
       type: 'setMixerFilter';

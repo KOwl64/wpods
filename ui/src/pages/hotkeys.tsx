@@ -133,6 +133,7 @@ const GROUPS: GroupDef[] = [
     ],
   },
   toggle('mixer.title', 'mixer.on', 'mixer.off'),
+  toggle('background.title', 'background.on', 'background.off'),
   toggle('windows.latency', 'lowLatency.on', 'lowLatency.off'),
   toggle('windows.latencyMic', 'lowLatencyMic.on', 'lowLatencyMic.off'),
   toggle('hotkeys.handsFree', 'handsFree.on', 'handsFree.off'),

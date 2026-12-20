@@ -41,7 +41,7 @@ internal sealed partial class TrayApp
             return;
         }
         // A volume drag sends one preview per step; only the release is logged.
-        if (m.Type != "previewMixerVolume")
+        if (m.Type is not ("previewMixerVolume" or "previewBackgroundVolume"))
         {
             Log.Info("ui", "main command " + Describe(m));
         }
@@ -137,6 +137,22 @@ internal sealed partial class TrayApp
             case "setMixerEnabled" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                 _mixer.SetEnabled(m.Value.GetBoolean());
                 SendMixer();
+                break;
+            case "setBackgroundEnabled" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                _background.SetEnabled(m.Value.GetBoolean());
+                SendBackground();
+                break;
+            case "setBackgroundSound" when MessageWriter.TryParse(m.Name, out BackgroundSound sound):
+                _background.SetSound(sound);
+                SendBackground();
+                break;
+            case "setBackgroundVolume" or "previewBackgroundVolume" when m.Value.ValueKind == JsonValueKind.Number
+                && m.Value.TryGetInt32(out int backgroundPercent) && backgroundPercent is >= 0 and <= 100:
+                _background.SetVolume(backgroundPercent, save: m.Type == "setBackgroundVolume");
+                break;
+            case "setBackgroundDuck" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                _background.SetDuck(m.Value.GetBoolean());
+                SendBackground();
                 break;
             case "setHotkey" when Hotkeys.IsAction(m.Name) && TryParseShortcut(m.Value, out Shortcut? shortcut):
                 SetHotkey(m.Name!, shortcut);

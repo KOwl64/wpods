@@ -306,6 +306,18 @@ internal sealed class MessageWriter
         w.WriteEndObject();
     }
 
+    /// <summary>"background": the Background sounds settings and whether the sound is playing now.</summary>
+    public static void WriteBackground(Utf8JsonWriter w, BackgroundConfig config, BackgroundStatus status)
+    {
+        w.WriteStartObject("background");
+        w.WriteBoolean("enabled", config.Enabled);
+        w.WriteString("sound", Camel(config.Sound));
+        w.WriteNumber("volume", config.Volume);
+        w.WriteBoolean("duck", config.Duck);
+        w.WriteString("status", Camel(status));
+        w.WriteEndObject();
+    }
+
     /// <summary>
     /// "hotkeys": each bound action with its shortcut, its status and the other actions on the same shortcut. "char" is
     /// the key's character in the current keyboard layout for punctuation keys, whose label depends on the layout.

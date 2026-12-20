@@ -17,6 +17,7 @@ import { createLanguage } from './pages/language';
 import { createLegal } from './pages/legal';
 import { createMicModes } from './pages/micModes';
 import { createMixer } from './pages/mixer';
+import { createBackground } from './pages/background';
 import type { Ctx, Page, PageName } from './pages/page';
 import { createPairGuide } from './pages/pairGuide';
 import { createRestartNeeded } from './pages/restartNeeded';
@@ -53,6 +54,11 @@ const ROUTES: Record<PageName, Route> = {
   },
   micModes: { create: createMicModes, title: 'mic.modes', parent: 'windows' },
   mixer: { create: createMixer, title: 'mixer.title', parent: 'windows' },
+  background: {
+    create: createBackground,
+    title: 'background.title',
+    parent: 'windows',
+  },
   hotkeys: { create: createHotkeys, title: 'hotkeys.title', parent: 'windows' },
   legal: { create: createLegal, title: 'legal.title', parent: 'home' },
 };

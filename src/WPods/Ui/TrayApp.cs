@@ -33,6 +33,7 @@ internal sealed partial class TrayApp : ApplicationContext
         Caps = 1 << 12,
         Checking = 1 << 13,
         Mixer = 1 << 14,
+        Background = 1 << 15,
     }
 
     // Main-page messages whose last sent JSON is kept to skip sends that change nothing.
@@ -64,6 +65,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private readonly MicPipeline _mic;
     private readonly ConversationDucker _ducker;
     private readonly Mixer _mixer;
+    private readonly BackgroundSounds _background;
     private readonly Localization _locales;
     private readonly SynchronizationContext _ui;
     private readonly HostWindow _host;
@@ -112,7 +114,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private string _connLogged = "";
 
     public TrayApp(SettingsStore settings, ConnectionManager connections, NearbyService nearby, MicPipeline mic,
-        LowLatencyKeepAlive keepAlive, ConversationDucker ducker, Mixer mixer, Localization locales, bool startHidden)
+        LowLatencyKeepAlive keepAlive, ConversationDucker ducker, Mixer mixer, BackgroundSounds background, Localization locales, bool startHidden)
     {
         _settings = settings;
         _connections = connections;
@@ -120,6 +122,7 @@ internal sealed partial class TrayApp : ApplicationContext
         _mic = mic;
         _ducker = ducker;
         _mixer = mixer;
+        _background = background;
         _locales = locales;
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         _ui = SynchronizationContext.Current!;
@@ -153,6 +156,7 @@ internal sealed partial class TrayApp : ApplicationContext
         mic.StageStopped += address => QueueToast("micModeStopped", address, "M3");
         keepAlive.Failed += OnLowLatencyFailed;
         mixer.Changed += () => MarkDirty(Dirty.Mixer);
+        background.Changed += () => MarkDirty(Dirty.Background);
         nearby.OffersChanged += () => MarkDirty(Dirty.Offers);
         nearby.NearbyChanged += () => MarkDirty(Dirty.Devices);
         Program.ActivationRequested += () => _ui.Post(static s => ((TrayApp)s!).ShowMain(), this);
@@ -512,6 +516,10 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             SendMixer();
         }
+        if ((dirty & Dirty.Background) != 0)
+        {
+            SendBackground();
+        }
         if ((dirty & Dirty.HostSettings) != 0)
         {
             ulong[] addresses;
@@ -620,6 +628,13 @@ internal sealed partial class TrayApp : ApplicationContext
     {
         Utf8JsonWriter w = _writer.Begin("mixer");
         MessageWriter.WriteMixer(w, _mixer.Devices, _settings, _prefs);
+        PostMain(_writer.End());
+    }
+
+    private void SendBackground()
+    {
+        Utf8JsonWriter w = _writer.Begin("background");
+        MessageWriter.WriteBackground(w, _settings.Background, _background.Status);
         PostMain(_writer.End());
     }
 
@@ -912,6 +927,7 @@ internal sealed partial class TrayApp : ApplicationContext
         // After the detach: the Mixer letting go of the mic earlier would START it again with low mic latency.
         await _connections.DisposeAsync();
         _mixer.Dispose();
+        _background.Dispose();
         _ducker.Dispose();
         _nearby.Dispose();
         _service.Dispose();

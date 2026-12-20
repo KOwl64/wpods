@@ -78,6 +78,27 @@ public sealed record MixerConfig(IReadOnlySet<string> Sources, IReadOnlyDictiona
     public int Volume(string id) => Volumes.GetValueOrDefault(id, DefaultVolume);
 }
 
+/// <summary>
+/// App-wide Background sounds settings (settings.json "background"): a generated sound played on the default output
+/// while a pair is attached, its volume in percent (0..100), and whether it dips while other apps play audio.
+/// </summary>
+public sealed record BackgroundConfig(bool Enabled, BackgroundSound Sound, int Volume, bool Duck)
+{
+    public const int DefaultVolume = 35;
+
+    public static readonly BackgroundConfig Default = new(false, BackgroundSound.Pink, DefaultVolume, true);
+}
+
+/// <summary>The generated Background sounds, in the order the page lists them.</summary>
+public enum BackgroundSound
+{
+    White,
+    Pink,
+    Brown,
+    Rain,
+    Ocean,
+}
+
 /// <summary>A global shortcut: Win32 virtual-key code and MOD_* flags (Alt 1, Ctrl 2, Shift 4, Win 8).</summary>
 public readonly record struct Shortcut(int Vk, int Mods);
 
@@ -180,6 +201,7 @@ public sealed class SettingsStore
     private UiPrefs _ui = UiPrefs.Default;
     private MicConfig _mic = MicConfig.Default;
     private MixerConfig _mixer = MixerConfig.Default;
+    private BackgroundConfig _background = BackgroundConfig.Default;
     private HotkeyConfig _hotkeys = HotkeyConfig.Default;
 
     public SettingsStore()
@@ -313,6 +335,27 @@ public sealed class SettingsStore
         lock (_lock)
         {
             _mixer = config;
+            SaveSettings();
+        }
+    }
+
+    public BackgroundConfig Background
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _background;
+            }
+        }
+    }
+
+    /// <summary>Stores a caller-validated config; it is kept in memory even when saving throws.</summary>
+    public void SetBackground(BackgroundConfig config)
+    {
+        lock (_lock)
+        {
+            _background = config;
             SaveSettings();
         }
     }
@@ -550,6 +593,7 @@ public sealed class SettingsStore
             _ui = ui with { Theme = ui.Theme ?? UiPrefs.Default.Theme, Language = ui.Language ?? UiPrefs.Default.Language };
             _mic = file.Mic is { } mic ? LoadMic(mic) : MicConfig.Default;
             _mixer = file.Mixer is { } mixer ? LoadMixer(mixer) : MixerConfig.Default;
+            _background = file.Background is { } background ? LoadBackground(background) : BackgroundConfig.Default;
             _hotkeys = file.Hotkeys is { } hotkeys ? LoadHotkeys(hotkeys) : HotkeyConfig.Default;
             if (file.LastUsed is { } last && Mac.TryParse(last, out ulong lastUsed))
             {
@@ -620,6 +664,7 @@ public sealed class SettingsStore
             _ui = UiPrefs.Default;
             _mic = MicConfig.Default;
             _mixer = MixerConfig.Default;
+            _background = BackgroundConfig.Default;
             _hotkeys = HotkeyConfig.Default;
             _devices.Clear();
             _models.Clear();
@@ -718,6 +763,26 @@ public sealed class SettingsStore
     private static MixerFile SaveMixer(MixerConfig config) =>
         new() { Sources = [.. config.Sources], Volumes = new(config.Volumes), Enabled = config.Enabled };
 
+    // An unknown sound falls back to the default one and the volume is clamped to 0..100.
+    private static BackgroundConfig LoadBackground(BackgroundFile file)
+    {
+        BackgroundConfig fallback = BackgroundConfig.Default;
+        BackgroundSound sound = Enum.TryParse(file.Sound, ignoreCase: true, out BackgroundSound parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : fallback.Sound;
+        return new BackgroundConfig(
+            file.Enabled ?? fallback.Enabled,
+            sound,
+            Math.Clamp(file.Volume ?? fallback.Volume, 0, 100),
+            file.Duck ?? fallback.Duck);
+    }
+
+    private static BackgroundFile SaveBackground(BackgroundConfig config) =>
+        new() { Enabled = config.Enabled, Sound = BackgroundSoundName(config.Sound), Volume = config.Volume, Duck = config.Duck };
+
+    /// <summary>The lower-camel name used in settings.json and the UI protocol.</summary>
+    public static string BackgroundSoundName(BackgroundSound sound) => JsonNamingPolicy.CamelCase.ConvertName(sound.ToString());
+
     // Entries with a null or out-of-range shortcut are dropped; action ids are checked where hotkeys register.
     private static HotkeyConfig LoadHotkeys(HotkeyFile file)
     {
@@ -787,7 +852,7 @@ public sealed class SettingsStore
 
     private void SaveSettings()
     {
-        var file = new SettingsFile { LastUsed = _lastUsed == 0 ? null : Mac.Format(_lastUsed), Ui = _ui, Mic = SaveMic(_mic), Mixer = SaveMixer(_mixer), Hotkeys = SaveHotkeys(_hotkeys) };
+        var file = new SettingsFile { LastUsed = _lastUsed == 0 ? null : Mac.Format(_lastUsed), Ui = _ui, Mic = SaveMic(_mic), Mixer = SaveMixer(_mixer), Background = SaveBackground(_background), Hotkeys = SaveHotkeys(_hotkeys) };
         SaveMap(_devices, file.Devices);
         SaveMap(_models, file.Models);
         SaveMap(_capabilities, file.Capabilities);
@@ -886,6 +951,8 @@ internal sealed class SettingsFile
     public MicFile? Mic { get; set; }
     /// <summary>Missing means <see cref="MixerConfig.Default"/>.</summary>
     public MixerFile? Mixer { get; set; }
+    /// <summary>Missing means <see cref="BackgroundConfig.Default"/>.</summary>
+    public BackgroundFile? Background { get; set; }
     /// <summary>Missing means <see cref="HotkeyConfig.Default"/>.</summary>
     public HotkeyFile? Hotkeys { get; set; }
     public Dictionary<string, HostSettings> Devices { get; set; } = [];
@@ -921,6 +988,15 @@ internal sealed class MixerFile
     public Dictionary<string, int>? Volumes { get; set; }
     /// <summary>Missing means on.</summary>
     public bool? Enabled { get; set; }
+}
+
+/// <summary>settings.json "background"; the sound is a plain string, so a bad value falls back on its own.</summary>
+internal sealed class BackgroundFile
+{
+    public bool? Enabled { get; set; }
+    public string? Sound { get; set; }
+    public int? Volume { get; set; }
+    public bool? Duck { get; set; }
 }
 
 /// <summary>settings.json "hotkeys": bindings missing until the user first changes one.</summary>

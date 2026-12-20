@@ -324,6 +324,7 @@ internal sealed partial class TrayApp
         (string title, string icon) = setting switch
         {
             "mixer" => (Text("mixer.title"), "mixer"),
+            "background" => (Text("background.title"), "waves"),
             "lowLatency" => (Text("windows.latency"), "latency"),
             "lowLatencyMic" => (Text("windows.latencyMic"), "mic"),
             "handsFree" => (Text("hotkeys.handsFree"), "hands-free"),
@@ -332,7 +333,7 @@ internal sealed partial class TrayApp
             _ => (Text("hearing.mediaAssist"), "media-assist"),
         };
         AapSession? session = _connections.Session;
-        if (setting != "mixer" && session is null)
+        if (setting is not ("mixer" or "background") && session is null)
         {
             return Fail(title, Text("osd.notConnected"));
         }
@@ -352,6 +353,7 @@ internal sealed partial class TrayApp
         bool? current = setting switch
         {
             "mixer" => _settings.Mixer.Enabled,
+            "background" => _settings.Background.Enabled,
             "lowLatency" => host.LowLatency,
             // Only for a pair whose mic comes through WPods, as on the settings page.
             "lowLatencyMic" when Models.HasStereoMic(s!.ModelNumber) || _connections.HdVoiceOn(session!.Address, host) => host.LowLatencyMic,
@@ -385,6 +387,11 @@ internal sealed partial class TrayApp
             case "mixer":
                 _mixer.SetEnabled(on);
                 SendMixer();
+                ok = true;
+                break;
+            case "background":
+                _background.SetEnabled(on);
+                SendBackground();
                 ok = true;
                 break;
             case "lowLatency":

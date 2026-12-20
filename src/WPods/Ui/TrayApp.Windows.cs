@@ -280,6 +280,7 @@ internal sealed partial class TrayApp
         MessageWriter.WriteMicCatalog(w);
         MessageWriter.WriteMicConfig(w, "micConfig", _settings.Mic);
         MessageWriter.WriteMixer(w, _mixer.Devices, _settings, _prefs);
+        MessageWriter.WriteBackground(w, _settings.Background, _background.Status);
         MessageWriter.WriteHotkeys(w, _hotkeys, _settings.Hotkeys.Sounds);
         w.WriteBoolean("visible", _mainShown);
         PostMain(_writer.End());
@@ -296,7 +297,7 @@ internal sealed partial class TrayApp
     {
         Array.Clear(_lastSent);
         PostVisibility(pane, true);
-        SendMainDeltas(Dirty.Devices | Dirty.Session | Dirty.Mic | Dirty.Mixer, _session?.State);
+        SendMainDeltas(Dirty.Devices | Dirty.Session | Dirty.Mic | Dirty.Mixer | Dirty.Background, _session?.State);
         SendStartupPref();
         SendUpdate();
         SendAdapter();

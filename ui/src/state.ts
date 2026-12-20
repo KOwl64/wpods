@@ -16,6 +16,7 @@ import type {
   MicSlot,
   MicStatus,
   Mixer,
+  Background,
   State,
   ToastId,
   UpdateInfo,
@@ -35,6 +36,7 @@ export type Section =
   | 'firstRun'
   | 'update'
   | 'mixer'
+  | 'background'
   | 'hotkeys';
 type Entry = Device & { capSet: Set<Capability> };
 
@@ -61,6 +63,7 @@ const ALL_SECTIONS: Section[] = [
   'firstRun',
   'update',
   'mixer',
+  'background',
   'hotkeys',
 ];
 
@@ -110,6 +113,13 @@ export const store = {
     hideDisconnected: false,
     hideDisabled: false,
   } as Mixer,
+  background: {
+    enabled: false,
+    sound: 'pink',
+    volume: 35,
+    duck: true,
+    status: 'off',
+  } as Background,
   hotkeySounds: true,
   hotkeys: new Map<HotkeyAction, HotkeyItem>(),
   micLoading: { mode: null, enhancement: null } as Record<
@@ -290,6 +300,7 @@ export const apply = (msg: HostToMain): void => {
       store.micCatalog = msg.micCatalog;
       applyMicConfig(msg.micConfig);
       store.mixer = msg.mixer;
+      store.background = msg.background;
       applyHotkeys(msg.hotkeys);
       store.micLoading.mode = null;
       store.micLoading.enhancement = null;
@@ -380,6 +391,10 @@ export const apply = (msg: HostToMain): void => {
     case 'mixer':
       store.mixer = msg.mixer;
       mark('mixer');
+      break;
+    case 'background':
+      store.background = msg.background;
+      mark('background');
       break;
     case 'hotkeys':
       applyHotkeys(msg.hotkeys);
