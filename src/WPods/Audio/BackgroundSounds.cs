@@ -19,8 +19,9 @@ public enum BackgroundStatus
 /// Background sounds (ported from PodControl): plays a generated sound (<see cref="BackgroundNoise"/>) on the default
 /// Windows output, which follows the AirPods, while the feature is on and a pair is attached. Starts and stops with a
 /// fade. With Duck on, the sound dips to <see cref="DuckGain"/> while another app plays audio on the default output.
-/// Playback runs on its own thread through winmm waveOut on WAVE_MAPPER, which Windows moves to a new default output on
-/// its own. Create before <see cref="ConnectionManager.Start"/>.
+/// Playback runs on its own thread through winmm waveOut on WAVE_MAPPER, which stays on the device it was opened on, so
+/// the stream is reopened whenever the default output endpoint changes (the AirPods' endpoint appears after the link
+/// is up). Create before <see cref="ConnectionManager.Start"/>.
 /// </summary>
 public sealed unsafe partial class BackgroundSounds : IDisposable
 {
@@ -261,88 +262,137 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
 
     private void Play()
     {
-        nint wave = 0;
-        WaveHeader* headers = null;
-        short* data = null;
         using var ready = new AutoResetEvent(false);
+        var mixer = new Generator(_sound);
+        float[] scratch = new float[BufferFrames * Channels];
+        void* enumerator = null;
+        CoInitializeEx(null, CoinitMultithreaded);
         try
         {
-            var format = new WaveFormat
-            {
-                FormatTag = 1, // PCM
-                Channels = Channels,
-                SamplesPerSec = SampleRate,
-                AvgBytesPerSec = SampleRate * Channels * sizeof(short),
-                BlockAlign = Channels * sizeof(short),
-                BitsPerSample = 16,
-            };
-            int result = waveOutOpen(&wave, WaveMapper, &format, ready.SafeWaitHandle.DangerousGetHandle(), 0, CallbackEvent);
-            if (result != 0)
-            {
-                Fail($"waveOutOpen error {result}");
-                return;
-            }
-
-            int samples = BufferFrames * Channels;
-            headers = (WaveHeader*)NativeMemory.AllocZeroed(BufferCount, (nuint)sizeof(WaveHeader));
-            data = (short*)NativeMemory.AllocZeroed((nuint)(BufferCount * samples), sizeof(short));
-            for (int i = 0; i < BufferCount; i++)
-            {
-                headers[i].Data = data + (i * samples);
-                headers[i].BufferLength = (uint)(samples * sizeof(short));
-                waveOutPrepareHeader(wave, &headers[i], (uint)sizeof(WaveHeader));
-                // Marked done so the first pass fills every buffer.
-                headers[i].Flags |= HeaderDone;
-            }
-
-            var mixer = new Generator(_sound);
-            float[] scratch = new float[samples];
             while (true)
             {
-                bool stopping;
-                lock (_lock)
+                nint wave = 0;
+                WaveHeader* headers = null;
+                short* data = null;
+                try
                 {
-                    stopping = _stopping;
-                }
-                // Fade target: silence while stopping, else volume times duck.
-                float target = stopping ? 0f : _volumeGain * (_duckOn ? _duckGain : 1f);
-                for (int i = 0; i < BufferCount; i++)
-                {
-                    if ((headers[i].Flags & HeaderDone) == 0)
+                    // The stream stays on the output it opened on, so it is reopened when the default changes:
+                    // the AirPods' audio endpoint appears a moment after the link and then becomes the default.
+                    string output = DefaultOutputId(ref enumerator) ?? "";
+                    var format = new WaveFormat
                     {
-                        continue;
-                    }
-                    mixer.Render(scratch, _sound, target);
-                    short* pcm = headers[i].Data;
-                    for (int n = 0; n < samples; n++)
-                    {
-                        // Loud crests at high volume bend softly instead of hard-clipping.
-                        pcm[n] = SoftLimiter.ToPcm16(scratch[n]);
-                    }
-                    headers[i].Flags &= ~HeaderDone;
-                    result = waveOutWrite(wave, &headers[i], (uint)sizeof(WaveHeader));
+                        FormatTag = 1, // PCM
+                        Channels = Channels,
+                        SamplesPerSec = SampleRate,
+                        AvgBytesPerSec = SampleRate * Channels * sizeof(short),
+                        BlockAlign = Channels * sizeof(short),
+                        BitsPerSample = 16,
+                    };
+                    int result = waveOutOpen(&wave, WaveMapper, &format, ready.SafeWaitHandle.DangerousGetHandle(), 0, CallbackEvent);
                     if (result != 0)
                     {
-                        Fail($"waveOutWrite error {result}");
+                        Fail($"waveOutOpen error {result}");
                         return;
                     }
-                }
-                if (stopping && mixer.Gain < 0.0005f)
-                {
-                    lock (_lock)
+
+                    int samples = BufferFrames * Channels;
+                    headers = (WaveHeader*)NativeMemory.AllocZeroed(BufferCount, (nuint)sizeof(WaveHeader));
+                    data = (short*)NativeMemory.AllocZeroed((nuint)(BufferCount * samples), sizeof(short));
+                    for (int i = 0; i < BufferCount; i++)
                     {
-                        // A start during the fade clears _stopping; then this thread keeps playing.
-                        if (_stopping)
+                        headers[i].Data = data + (i * samples);
+                        headers[i].BufferLength = (uint)(samples * sizeof(short));
+                        waveOutPrepareHeader(wave, &headers[i], (uint)sizeof(WaveHeader));
+                        // Marked done so the first pass fills every buffer.
+                        headers[i].Flags |= HeaderDone;
+                    }
+
+                    long nextOutputCheck = Environment.TickCount64 + OutputPollMs;
+                    while (true)
+                    {
+                        bool stopping;
+                        lock (_lock)
                         {
-                            _thread = null;
-                            _stopping = false;
-                            UpdateStatusLocked();
-                            Log.Info("background", "stopped");
-                            return;
+                            stopping = _stopping;
+                        }
+                        // Fade target: silence while stopping, else volume times duck.
+                        float target = stopping ? 0f : _volumeGain * (_duckOn ? _duckGain : 1f);
+                        for (int i = 0; i < BufferCount; i++)
+                        {
+                            if ((headers[i].Flags & HeaderDone) == 0)
+                            {
+                                continue;
+                            }
+                            mixer.Render(scratch, _sound, target);
+                            short* pcm = headers[i].Data;
+                            for (int n = 0; n < samples; n++)
+                            {
+                                // Loud crests at high volume bend softly instead of hard-clipping.
+                                pcm[n] = SoftLimiter.ToPcm16(scratch[n]);
+                            }
+                            headers[i].Flags &= ~HeaderDone;
+                            result = waveOutWrite(wave, &headers[i], (uint)sizeof(WaveHeader));
+                            if (result != 0)
+                            {
+                                Fail($"waveOutWrite error {result}");
+                                return;
+                            }
+                        }
+                        if (stopping && mixer.Gain < 0.0005f)
+                        {
+                            lock (_lock)
+                            {
+                                // A start during the fade clears _stopping; then this thread keeps playing.
+                                if (_stopping)
+                                {
+                                    _thread = null;
+                                    _stopping = false;
+                                    UpdateStatusLocked();
+                                    Log.Info("background", "stopped");
+                                    return;
+                                }
+                            }
+                        }
+                        ready.WaitOne(200);
+                        long now = Environment.TickCount64;
+                        if (!stopping && now >= nextOutputCheck)
+                        {
+                            nextOutputCheck = now + OutputPollMs;
+                            string? current = DefaultOutputId(ref enumerator);
+                            if (current is not null && current != output)
+                            {
+                                Log.Info("background", "default output changed, reopening");
+                                break;
+                            }
                         }
                     }
                 }
-                ready.WaitOne(200);
+                finally
+                {
+                    if (wave != 0)
+                    {
+                        waveOutReset(wave);
+                        for (int i = 0; headers is not null && i < BufferCount; i++)
+                        {
+                            waveOutUnprepareHeader(wave, &headers[i], (uint)sizeof(WaveHeader));
+                        }
+                        waveOutClose(wave);
+                    }
+                    NativeMemory.Free(headers);
+                    NativeMemory.Free(data);
+                }
+                // Only a default-output change gets here; a stop asked meanwhile ends the thread instead.
+                lock (_lock)
+                {
+                    if (_stopping)
+                    {
+                        _thread = null;
+                        _stopping = false;
+                        UpdateStatusLocked();
+                        Log.Info("background", "stopped");
+                        return;
+                    }
+                }
             }
         }
         catch (Exception e)
@@ -352,17 +402,50 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
         }
         finally
         {
-            if (wave != 0)
+            if (enumerator is not null)
             {
-                waveOutReset(wave);
-                for (int i = 0; headers is not null && i < BufferCount; i++)
-                {
-                    waveOutUnprepareHeader(wave, &headers[i], (uint)sizeof(WaveHeader));
-                }
-                waveOutClose(wave);
+                Release(enumerator);
             }
-            NativeMemory.Free(headers);
-            NativeMemory.Free(data);
+            CoUninitialize();
+        }
+    }
+
+    // Device id of the default console render endpoint, or null when Windows has no default output right now.
+    private string? DefaultOutputId(ref void* enumerator)
+    {
+        void* created = enumerator;
+        if (created is null)
+        {
+            if (CoCreateInstance(MmDeviceEnumeratorClass, null, ClsctxInprocServer, MmDeviceEnumeratorInterface, &created) < 0)
+            {
+                return null;
+            }
+            enumerator = created;
+        }
+        void* device = null;
+        try
+        {
+            // IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eConsole)
+            if (((delegate* unmanaged<void*, int, int, void**, int>)Slot(created, 4))(created, 0, 0, &device) < 0 || device is null)
+            {
+                return null;
+            }
+            nint id;
+            // IMMDevice::GetId (CoTaskMemAlloc'd LPWSTR)
+            if (((delegate* unmanaged<void*, nint*, int>)Slot(device, 5))(device, &id) < 0 || id == 0)
+            {
+                return null;
+            }
+            string value = Marshal.PtrToStringUni(id) ?? "";
+            Marshal.FreeCoTaskMem(id);
+            return value;
+        }
+        finally
+        {
+            if (device is not null)
+            {
+                Release(device);
+            }
         }
     }
 
@@ -590,6 +673,9 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
 
     private const int ClsctxInprocServer = 0x1;
     private const int ClsctxAll = 0x17;
+    private const uint CoinitMultithreaded = 0x0;
+    // The default output is polled this often while playing, to reopen the stream when Windows switches device.
+    private const int OutputPollMs = 500;
     private const uint WaveMapper = 0xFFFFFFFF;
     private const uint CallbackEvent = 0x50000;
     private const uint HeaderDone = 0x1;
@@ -645,4 +731,10 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
 
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(in Guid classId, void* outer, int context, in Guid interfaceId, void** instance);
+
+    [LibraryImport("ole32.dll")]
+    private static partial int CoInitializeEx(void* reserved, uint coinit);
+
+    [LibraryImport("ole32.dll")]
+    private static partial void CoUninitialize();
 }
