@@ -46,10 +46,13 @@ internal abstract class BackgroundNoise
     private static float Sanitise(float value) => float.IsFinite(value) ? Math.Clamp(value, -1f, 1f) : 0f;
 }
 
-/// <summary>Independent left/right uniform noise; a half-width of 0.2181 gives an RMS of -18 dBFS.</summary>
+/// <summary>
+/// Independent left/right uniform noise. All its energy is in the treble the ear weights most, so it is levelled by
+/// perceived loudness (K-weighted, BS.1770) to about -16 LUFS like the other sounds, not by RMS (it sits near -22 dBFS).
+/// </summary>
 internal sealed class WhiteNoise(int sampleRate) : BackgroundNoise(sampleRate)
 {
-    private const double HalfWidth = 0.2181;
+    private const double HalfWidth = 0.1346;
     private readonly Random _random = new();
 
     protected override float Next(int channel, long frame) => (float)(White(_random) * HalfWidth);
