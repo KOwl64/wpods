@@ -19,9 +19,9 @@ public enum BackgroundStatus
 /// Background sounds (ported from PodControl): plays a generated sound (<see cref="BackgroundNoise"/>) on the default
 /// Windows output, which follows the AirPods, while the feature is on and a pair is attached. Starts and stops with a
 /// fade. With Duck on, the sound dips to <see cref="DuckGain"/> while another app plays audio on the default output.
-/// Playback runs on its own thread through winmm waveOut on WAVE_MAPPER, which stays on the device it was opened on, so
-/// the stream is reopened whenever the default output endpoint changes (the AirPods' endpoint appears after the link
-/// is up). Create before <see cref="ConnectionManager.Start"/>.
+/// Playback runs on its own thread through winmm waveOut on WAVE_MAPPER and only while the attached pair is Windows'
+/// default output: the pair's audio endpoint appears a moment after its link comes up, so the thread waits for it
+/// instead of opening the output on the PC speakers. Create before <see cref="ConnectionManager.Start"/>.
 /// </summary>
 public sealed unsafe partial class BackgroundSounds : IDisposable
 {
@@ -265,20 +265,46 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
         using var ready = new AutoResetEvent(false);
         var mixer = new Generator(_sound);
         float[] scratch = new float[BufferFrames * Channels];
-        void* enumerator = null;
-        CoInitializeEx(null, CoinitMultithreaded);
+        ulong address;
+        lock (_lock)
+        {
+            address = _address;
+        }
         try
         {
+            bool waiting = false;
             while (true)
             {
+                // Only on the pair's own endpoint: right after a reconnect Windows' default output is still the PC
+                // speakers until the pair's audio endpoint is up, so wait for it rather than play on the speakers.
+                if (!PairIsDefaultOutput(address))
+                {
+                    if (!waiting)
+                    {
+                        waiting = true;
+                        Log.Info("background", "waiting for the pair to be the default output");
+                    }
+                    lock (_lock)
+                    {
+                        if (_stopping)
+                        {
+                            StopThreadLocked();
+                            return;
+                        }
+                    }
+                    ready.WaitOne(OutputPollMs);
+                    continue;
+                }
+                if (waiting)
+                {
+                    waiting = false;
+                    Log.Info("background", "pair is the default output, playing");
+                }
                 nint wave = 0;
                 WaveHeader* headers = null;
                 short* data = null;
                 try
                 {
-                    // The stream stays on the output it opened on, so it is reopened when the default changes:
-                    // the AirPods' audio endpoint appears a moment after the link and then becomes the default.
-                    string output = DefaultOutputId(ref enumerator) ?? "";
                     var format = new WaveFormat
                     {
                         FormatTag = 1, // PCM
@@ -345,10 +371,7 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
                                 // A start during the fade clears _stopping; then this thread keeps playing.
                                 if (_stopping)
                                 {
-                                    _thread = null;
-                                    _stopping = false;
-                                    UpdateStatusLocked();
-                                    Log.Info("background", "stopped");
+                                    StopThreadLocked();
                                     return;
                                 }
                             }
@@ -358,10 +381,10 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
                         if (!stopping && now >= nextOutputCheck)
                         {
                             nextOutputCheck = now + OutputPollMs;
-                            string? current = DefaultOutputId(ref enumerator);
-                            if (current is not null && current != output)
+                            if (!PairIsDefaultOutput(address))
                             {
-                                Log.Info("background", "default output changed, reopening");
+                                // The stream stays on the device it opened on, so close it and wait for the pair.
+                                Log.Info("background", "default output is not the pair, pausing");
                                 break;
                             }
                         }
@@ -386,10 +409,7 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
                 {
                     if (_stopping)
                     {
-                        _thread = null;
-                        _stopping = false;
-                        UpdateStatusLocked();
-                        Log.Info("background", "stopped");
+                        StopThreadLocked();
                         return;
                     }
                 }
@@ -400,53 +420,18 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
             Log.Error("background", "playback failed", e);
             Fail(e.Message);
         }
-        finally
-        {
-            if (enumerator is not null)
-            {
-                Release(enumerator);
-            }
-            CoUninitialize();
-        }
     }
 
-    // Device id of the default console render endpoint, or null when Windows has no default output right now.
-    private string? DefaultOutputId(ref void* enumerator)
+    // Playback thread: true while the attached pair's audio endpoint is Windows' default console render endpoint.
+    private static bool PairIsDefaultOutput(ulong address) => DefaultOutputWatcher.wpn_audio_is_default_output(address) == 1;
+
+    // Under _lock: ends the playback thread's run (stop asked, or its fade finished).
+    private void StopThreadLocked()
     {
-        void* created = enumerator;
-        if (created is null)
-        {
-            if (CoCreateInstance(MmDeviceEnumeratorClass, null, ClsctxInprocServer, MmDeviceEnumeratorInterface, &created) < 0)
-            {
-                return null;
-            }
-            enumerator = created;
-        }
-        void* device = null;
-        try
-        {
-            // IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eConsole)
-            if (((delegate* unmanaged<void*, int, int, void**, int>)Slot(created, 4))(created, 0, 0, &device) < 0 || device is null)
-            {
-                return null;
-            }
-            nint id;
-            // IMMDevice::GetId (CoTaskMemAlloc'd LPWSTR)
-            if (((delegate* unmanaged<void*, nint*, int>)Slot(device, 5))(device, &id) < 0 || id == 0)
-            {
-                return null;
-            }
-            string value = Marshal.PtrToStringUni(id) ?? "";
-            Marshal.FreeCoTaskMem(id);
-            return value;
-        }
-        finally
-        {
-            if (device is not null)
-            {
-                Release(device);
-            }
-        }
+        _thread = null;
+        _stopping = false;
+        UpdateStatusLocked();
+        Log.Info("background", "stopped");
     }
 
     // Playback thread: gives up until the next attach or toggle, so a missing output does not retry in a loop.
@@ -673,8 +658,7 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
 
     private const int ClsctxInprocServer = 0x1;
     private const int ClsctxAll = 0x17;
-    private const uint CoinitMultithreaded = 0x0;
-    // The default output is polled this often while playing, to reopen the stream when Windows switches device.
+    // How often the playback thread checks that the pair is still Windows' default output.
     private const int OutputPollMs = 500;
     private const uint WaveMapper = 0xFFFFFFFF;
     private const uint CallbackEvent = 0x50000;
@@ -731,10 +715,4 @@ public sealed unsafe partial class BackgroundSounds : IDisposable
 
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(in Guid classId, void* outer, int context, in Guid interfaceId, void** instance);
-
-    [LibraryImport("ole32.dll")]
-    private static partial int CoInitializeEx(void* reserved, uint coinit);
-
-    [LibraryImport("ole32.dll")]
-    private static partial void CoUninitialize();
 }
